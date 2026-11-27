@@ -30,3 +30,6 @@ frontends/**/.mypy_cache/
 # Local Python virtual environment and generated query CSVs
 .venv/
 query_results_*.csv
+*.pyc
+my_frontend/node_modules/
+my_frontend/.next/
