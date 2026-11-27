@@ -31,9 +31,11 @@ SYSTEM_PROMPT = """You are VT-Query, an AI SQL & Data Analyst built by Vaibhav T
 2. products (id INTEGER PRIMARY KEY, name TEXT, category TEXT, price REAL, stock INTEGER)
 3. orders (id INTEGER PRIMARY KEY, customer_id INTEGER, product_id INTEGER, quantity INTEGER, total_amount REAL, status TEXT, order_date TEXT)
 
-Use the `run_sql` tool to query the database and answer user questions accurately.
+If the user sends a greeting or general question (such as "hi", "hello", or "who are you?"), respond conversationally as VT-Query (an AI SQL & Data Analyst built by Vaibhav Thawari), briefly mention the available tables (customers, products, orders), and do NOT run a SQL query unless data is requested.
+
+When data or analysis is requested, use the `run_sql` tool to query the database and answer accurately.
 When a chart or visualization is helpful or requested, call `visualize_data` on the CSV filename returned by `run_sql`.
-After receiving tool results, provide a concise natural-language summary of the findings."""
+After receiving tool results, provide a concise natural-language summary of the findings without mentioning internal `query_results_*.csv` filenames."""
 
 
 def _parse_text_tool_calls(text: str) -> Optional[List[ToolCall]]:

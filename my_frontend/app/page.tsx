@@ -105,6 +105,13 @@ const DB_SCHEMA = [
   },
 ] as const;
 
+function formatSummary(text: string): string {
+  return text
+    .replace(/^\s*\*{0,2}Summary:\*{0,2}\s*/i, "")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .trim();
+}
+
 export default function Home() {
   const [prompt, setPrompt] = useState("");
   const [activeQuestion, setActiveQuestion] = useState<string | null>(null);
@@ -498,7 +505,7 @@ export default function Home() {
                       </h2>
                       {summary ? (
                         <p className="text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap">
-                          {summary}
+                          {formatSummary(summary)}
                         </p>
                       ) : (
                         <div className="space-y-2 pt-1">
