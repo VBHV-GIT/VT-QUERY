@@ -94,6 +94,7 @@ export function useVTQueryStream(apiUrl: string = DEFAULT_API_URL): UseVTQuerySt
 
   const abortControllerRef = useRef<AbortController | null>(null);
   const textBlocksRef = useRef<Map<string, string>>(new Map());
+  const statusSeqRef = useRef(0);
 
   const stopStream = useCallback(() => {
     if (abortControllerRef.current) {
@@ -128,8 +129,9 @@ export function useVTQueryStream(apiUrl: string = DEFAULT_API_URL): UseVTQuerySt
 
     switch (rich.type) {
       case "status_bar_update": {
+        statusSeqRef.current += 1;
         const entry: StatusEntry = {
-          id: rich.id || `status-${Date.now()}`,
+          id: `${rich.id || "status"}-${statusSeqRef.current}`,
           status: String(data.status || "working"),
           message: String(data.message || "Processing..."),
           detail: data.detail ? String(data.detail) : undefined,
@@ -172,10 +174,11 @@ export function useVTQueryStream(apiUrl: string = DEFAULT_API_URL): UseVTQuerySt
       }
 
       case "notification": {
+        statusSeqRef.current += 1;
         const level = String(data.level || "info");
         const msg = String(data.message || "");
         const entry: StatusEntry = {
-          id: rich.id || `notif-${Date.now()}`,
+          id: `${rich.id || "notif"}-${statusSeqRef.current}`,
           status: level === "error" ? "error" : "info",
           message: msg,
           timestamp,

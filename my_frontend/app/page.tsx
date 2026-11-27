@@ -1,63 +1,120 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
-import { motion, AnimatePresence } from "framer-motion";
+import { useMemo, useState } from "react";
+import { MotionConfig, motion, AnimatePresence } from "framer-motion";
 import {
-  Activity,
+  ArrowUp,
   BarChart3,
-  Check,
-  Code2,
-  Copy,
+  CheckCircle2,
+  ChevronRight,
+  Crown,
   Database,
-  Loader2,
-  RotateCcw,
-  Send,
-  Sparkles,
+  Package,
+  Plus,
+  ShoppingCart,
   Square,
-  Table2,
-  Terminal,
-  AlertCircle,
+  TrendingUp,
+  Users,
 } from "lucide-react";
 
 import { useVTQueryStream } from "@/hooks/useVTQueryStream";
 import { PlotlyChart } from "@/components/PlotlyChart";
-import { Button } from "@/components/ui/button";
+import { QueryResultTable } from "@/components/p-table-4";
+import {
+  AgentActivity,
+  type AgentActivityStep,
+} from "@/components/agents/agent-activity";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { CodeBlock } from "@/components/ui/code-block";
 import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/card";
+  PromptInput,
+  PromptInputAction,
+  PromptInputActions,
+  PromptInputTextarea,
+} from "@/components/ui/prompt-input";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  Sidebar,
+  SidebarContent,
+  SidebarFooter,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
+  SidebarHeader,
+  SidebarInset,
+  SidebarMenu,
+  SidebarMenuButton,
+  SidebarMenuItem,
+  SidebarProvider,
+  SidebarSeparator,
+  SidebarTrigger,
+} from "@/components/ui/sidebar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { cn } from "@/lib/utils";
 
-const SAMPLE_PROMPTS = [
-  "Show total revenue by product category as a bar chart",
-  "What are the monthly order trends in 2026?",
-  "List the top 5 customers by total spending",
-  "Show all completed orders with customer name and product",
-];
+const STARTER_CARDS = [
+  {
+    title: "Revenue by Category",
+    query: "Show total revenue by product category as a bar chart",
+    icon: BarChart3,
+  },
+  {
+    title: "Monthly Order Trends",
+    query: "What are the monthly order trends in 2026?",
+    icon: TrendingUp,
+  },
+  {
+    title: "Top Spending Customers",
+    query: "List the top 5 customers by total spending",
+    icon: Crown,
+  },
+  {
+    title: "Completed Orders",
+    query: "Show all completed orders with customer name and product",
+    icon: CheckCircle2,
+  },
+] as const;
 
-function getStatusBadgeVariant(status?: string): "default" | "secondary" | "destructive" | "outline" {
-  if (!status) return "secondary";
-  const s = status.toLowerCase();
-  if (s === "error" || s === "failed") return "destructive";
-  if (s === "success" || s === "completed") return "default";
-  return "secondary";
-}
+const DB_SCHEMA = [
+  {
+    name: "customers",
+    rowCount: "12 rows",
+    icon: Users,
+    columns: ["id", "name", "email", "city", "segment"],
+  },
+  {
+    name: "products",
+    rowCount: "12 rows",
+    icon: Package,
+    columns: ["id", "name", "category", "price"],
+  },
+  {
+    name: "orders",
+    rowCount: "40 rows",
+    icon: ShoppingCart,
+    columns: [
+      "id",
+      "customer_id",
+      "product_id",
+      "quantity",
+      "total_amount",
+      "status",
+      "order_date",
+    ],
+  },
+] as const;
 
 export default function Home() {
   const [prompt, setPrompt] = useState("");
-  const [copiedSql, setCopiedSql] = useState(false);
+  const [activeQuestion, setActiveQuestion] = useState<string | null>(null);
+  const [sessionQuestions, setSessionQuestions] = useState<string[]>([]);
+  const [expandedTables, setExpandedTables] = useState<Record<string, boolean>>({
+    customers: false,
+    products: false,
+    orders: false,
+  });
+  const [activeTab, setActiveTab] = useState<"chart" | "table" | "sql">("table");
 
   const {
     conversationId,
@@ -74,442 +131,522 @@ export default function Home() {
     reset,
   } = useVTQueryStream();
 
-  const handleSubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!prompt.trim() || isStreaming) return;
-    await sendMessage(prompt);
+  const submitQuery = async (queryText: string) => {
+    const trimmed = queryText.trim();
+    if (!trimmed || isStreaming) return;
+
+    setActiveQuestion(trimmed);
+    setSessionQuestions((prev) =>
+      prev[0] === trimmed
+        ? prev
+        : [trimmed, ...prev.filter((q) => q !== trimmed)],
+    );
+    setPrompt("");
+    await sendMessage(trimmed);
   };
 
-  const handleSampleClick = async (sample: string) => {
-    setPrompt(sample);
-    await sendMessage(sample);
+  const handlePromptSubmit = async () => {
+    await submitQuery(prompt);
   };
 
-  const handleCopySql = async () => {
-    if (!sql) return;
-    await navigator.clipboard.writeText(sql);
-    setCopiedSql(true);
-    setTimeout(() => setCopiedSql(false), 1800);
+  const handleRetry = async () => {
+    if (!activeQuestion || isStreaming) return;
+    await sendMessage(activeQuestion);
   };
 
-  const hasResults = Boolean(currentStatus || statusHistory.length || sql || tableData || chartSpec || summary || error);
+  const handleClear = () => {
+    reset();
+    setActiveQuestion(null);
+  };
+
+  const toggleTable = (tableName: string) => {
+    setExpandedTables((prev) => ({
+      ...prev,
+      [tableName]: !prev[tableName],
+    }));
+  };
+
+  const hasStarted = Boolean(activeQuestion);
+
+  const activityItems = useMemo<AgentActivityStep[]>(() => {
+    const steps: AgentActivityStep[] = statusHistory.map((item, idx) => {
+      const isLast = idx === statusHistory.length - 1;
+      return {
+        id: item.id,
+        type: "step",
+        label: item.detail ? `${item.message} — ${item.detail}` : item.message,
+        status: isStreaming && isLast ? "active" : "complete",
+        meta: item.status,
+      };
+    });
+
+    if (error) {
+      steps.push({
+        id: "error-step",
+        type: "step",
+        label: error,
+        status: "complete",
+        meta: "error",
+      });
+    }
+
+    return steps;
+  }, [statusHistory, isStreaming, error]);
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
-      {/* Top Header */}
-      <header className="border-b border-slate-800/80 bg-slate-950/80 backdrop-blur sticky top-0 z-20">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3.5 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <div className="h-9 w-9 rounded-lg bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400">
-              <Database className="h-5 w-5" />
-            </div>
-            <div>
-              <h1 className="text-base font-semibold tracking-tight text-slate-100">
-                VT-Query
-              </h1>
-              <p className="text-xs text-slate-400">
-                Connected to <span className="font-mono text-slate-300">sample.db</span> (customers, products, orders)
-              </p>
-            </div>
-          </div>
+    <MotionConfig reducedMotion="user">
+      <SidebarProvider>
+        <div className="flex min-h-dvh w-full bg-zinc-950 text-zinc-100">
+          {/* Left Sidebar */}
+          <Sidebar collapsible="offcanvas" className="border-r border-zinc-800/80">
+            <SidebarHeader className="px-4 py-3.5 border-b border-zinc-800/80 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <div className="flex h-7 w-7 items-center justify-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 text-cyan-400">
+                    <Database className="h-4 w-4" />
+                  </div>
+                  <span className="text-sm font-semibold tracking-tight text-zinc-100">
+                    VT-Query
+                  </span>
+                </div>
 
-          <div className="flex items-center gap-2">
-            {conversationId && (
-              <Badge variant="outline" className="font-mono text-xs border-slate-700 text-slate-300 hidden sm:inline-flex">
-                conv: {conversationId.slice(0, 8)}
-              </Badge>
-            )}
-            <Badge
-              variant={isStreaming ? "default" : "secondary"}
-              className="gap-1.5"
-            >
-              {isStreaming ? (
-                <>
-                  <Loader2 className="h-3 w-3 animate-spin" />
-                  Streaming
-                </>
-              ) : (
-                <>
-                  <span className="h-2 w-2 rounded-full bg-emerald-400" />
-                  Ready
-                </>
-              )}
-            </Badge>
-            {hasResults && (
+                <div className="flex items-center gap-1.5 rounded-full border border-zinc-800 bg-zinc-900 px-2.5 py-0.5 text-[11px] font-medium text-zinc-300">
+                  <span
+                    className={cn(
+                      "h-1.5 w-1.5 rounded-full",
+                      error
+                        ? "bg-red-400"
+                        : isStreaming
+                          ? "bg-cyan-400 animate-pulse"
+                          : "bg-emerald-400",
+                    )}
+                  />
+                  <span>
+                    {error ? "Error" : isStreaming ? "Streaming" : "Connected"}
+                  </span>
+                </div>
+              </div>
+
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
-                onClick={reset}
-                className="text-slate-400 hover:text-slate-100"
+                onClick={handleClear}
+                className="w-full justify-start gap-2 rounded-lg border-zinc-800 bg-zinc-900/70 text-xs font-medium text-zinc-200 hover:bg-zinc-800 hover:text-white"
               >
-                <RotateCcw className="h-4 w-4 mr-1" />
-                Clear
+                <Plus className="h-3.5 w-3.5 text-cyan-400" />
+                New Query
               </Button>
-            )}
-          </div>
-        </div>
-      </header>
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 space-y-6">
-        {/* Prompt Input & Sample Queries */}
-        <Card className="bg-slate-900/70 border-slate-800 shadow-lg">
-          <CardHeader className="pb-3">
-            <CardTitle className="text-sm font-medium text-slate-200 flex items-center gap-2">
-              <Sparkles className="h-4 w-4 text-cyan-400" />
-              Ask a question about your data
-            </CardTitle>
-            <CardDescription className="text-slate-400">
-              Streams live status, SQL generation, query results, Plotly charts, and summaries via SSE.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <form onSubmit={handleSubmit} className="flex flex-col sm:flex-row gap-2.5">
-              <input
-                type="text"
-                value={prompt}
-                onChange={(e) => setPrompt(e.target.value)}
-                placeholder="e.g., Show total revenue by product category as a bar chart..."
-                className="flex-1 rounded-lg bg-slate-950 border border-slate-800 px-3.5 py-2.5 text-sm text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500/50"
-              />
-              {isStreaming ? (
-                <Button type="button" variant="destructive" onClick={stopStream} className="shrink-0">
-                  <Square className="h-4 w-4 mr-1.5" />
-                  Stop
-                </Button>
-              ) : (
-                <Button type="submit" disabled={!prompt.trim()} className="shrink-0 bg-cyan-600 hover:bg-cyan-500 text-white">
-                  <Send className="h-4 w-4 mr-1.5" />
-                  Run Query
-                </Button>
+              {conversationId && (
+                <p className="text-[11px] font-mono text-zinc-500 truncate">
+                  session: {conversationId.slice(0, 8)}
+                </p>
               )}
-            </form>
+            </SidebarHeader>
 
-            <div className="flex flex-wrap gap-2">
-              {SAMPLE_PROMPTS.map((sample) => (
-                <Button
-                  key={sample}
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isStreaming}
-                  onClick={() => handleSampleClick(sample)}
-                  className="text-xs border-slate-800 bg-slate-950/60 text-slate-300 hover:bg-slate-800 hover:text-white"
-                >
-                  {sample}
-                </Button>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
+            <SidebarContent className="p-2">
+              {/* Interactive Database Schema */}
+              <SidebarGroup>
+                <SidebarGroupLabel className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  sample.db schema
+                </SidebarGroupLabel>
+                <SidebarGroupContent>
+                  <SidebarMenu className="space-y-1">
+                    {DB_SCHEMA.map((table) => {
+                      const TableIcon = table.icon;
+                      const isExpanded = Boolean(expandedTables[table.name]);
+                      return (
+                        <SidebarMenuItem key={table.name}>
+                          <SidebarMenuButton
+                            type="button"
+                            onClick={() => toggleTable(table.name)}
+                            aria-expanded={isExpanded}
+                            className="w-full justify-between rounded-lg px-2.5 py-2 text-xs text-zinc-200 hover:bg-zinc-900"
+                          >
+                            <span className="flex items-center gap-2 font-mono">
+                              <TableIcon className="h-3.5 w-3.5 text-cyan-400 shrink-0" />
+                              <span>{table.name}</span>
+                            </span>
+                            <span className="flex items-center gap-1.5">
+                              <span className="font-mono text-[10px] text-zinc-500">
+                                {table.rowCount}
+                              </span>
+                              <ChevronRight
+                                className={cn(
+                                  "h-3.5 w-3.5 text-zinc-500 transition-transform",
+                                  isExpanded && "rotate-90",
+                                )}
+                              />
+                            </span>
+                          </SidebarMenuButton>
 
-        {/* Error Alert */}
-        <AnimatePresence>
-          {error && (
-            <motion.div
-              initial={{ opacity: 0, y: -6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-            >
-              <Card className="bg-red-950/40 border-red-900/70">
-                <CardContent className="py-3.5 flex items-center gap-3 text-red-200 text-sm">
-                  <AlertCircle className="h-4 w-4 text-red-400 shrink-0" />
-                  <span>{error}</span>
-                </CardContent>
-              </Card>
-            </motion.div>
-          )}
-        </AnimatePresence>
+                          {isExpanded && (
+                            <div className="mt-1 ml-3 border-l border-zinc-800 pl-3 pr-1 pb-2 space-y-2">
+                              <div className="flex flex-wrap gap-1 pt-1">
+                                {table.columns.map((col) => (
+                                  <span
+                                    key={col}
+                                    className="rounded border border-zinc-800 bg-zinc-900/80 px-1.5 py-0.5 font-mono text-[10px] text-zinc-400"
+                                  >
+                                    {col}
+                                  </span>
+                                ))}
+                              </div>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="sm"
+                                disabled={isStreaming}
+                                onClick={() =>
+                                  submitQuery(
+                                    `Show first 10 rows from ${table.name}`,
+                                  )
+                                }
+                                className="h-6 px-2 text-[11px] font-medium text-cyan-400 hover:bg-cyan-500/10 hover:text-cyan-300"
+                              >
+                                Preview table
+                              </Button>
+                            </div>
+                          )}
+                        </SidebarMenuItem>
+                      );
+                    })}
+                  </SidebarMenu>
+                </SidebarGroupContent>
+              </SidebarGroup>
 
-        {/* Status Container */}
-        <Card className="bg-slate-900/70 border-slate-800">
-          <CardHeader className="py-3.5 flex flex-row items-center justify-between space-y-0">
-            <div className="flex items-center gap-2">
-              <Activity className="h-4 w-4 text-cyan-400" />
-              <CardTitle className="text-sm font-medium text-slate-200">Status</CardTitle>
-            </div>
-            {currentStatus && (
-              <Badge variant={getStatusBadgeVariant(currentStatus.status)}>
-                {currentStatus.status}
-              </Badge>
-            )}
-          </CardHeader>
-          <CardContent className="pt-0">
-            {statusHistory.length === 0 ? (
-              <p className="text-xs text-slate-500">
-                Waiting for a query. Pick a sample prompt above or type your own question.
+              <SidebarSeparator className="bg-zinc-800/80" />
+
+              {/* Session Questions */}
+              <SidebarGroup>
+                <SidebarGroupLabel className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
+                  Session questions
+                </SidebarGroupLabel>
+                <SidebarGroupContent>
+                  {sessionQuestions.length === 0 ? (
+                    <p className="px-2.5 py-1.5 text-xs text-zinc-500">
+                      No questions asked yet.
+                    </p>
+                  ) : (
+                    <SidebarMenu>
+                      {sessionQuestions.map((q) => (
+                        <SidebarMenuItem key={q}>
+                          <SidebarMenuButton
+                            type="button"
+                            isActive={q === activeQuestion}
+                            disabled={isStreaming}
+                            onClick={() => submitQuery(q)}
+                            className="text-xs text-left h-auto py-2 rounded-lg"
+                          >
+                            <span className="line-clamp-2">{q}</span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      ))}
+                    </SidebarMenu>
+                  )}
+                </SidebarGroupContent>
+              </SidebarGroup>
+            </SidebarContent>
+
+            <SidebarFooter className="p-3 border-t border-zinc-800/80">
+              <p className="text-[11px] font-mono text-zinc-500">
+                127.0.0.1:8000 · SQLite
               </p>
-            ) : (
-              <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                {statusHistory.map((item) => (
-                  <div
-                    key={item.id}
-                    className="flex items-start justify-between gap-3 text-xs rounded-md bg-slate-950/60 border border-slate-800/70 px-3 py-2"
-                  >
-                    <div className="space-y-0.5">
-                      <span className="text-slate-200 font-medium">{item.message}</span>
-                      {item.detail && (
-                        <p className="text-slate-400">{item.detail}</p>
-                      )}
-                    </div>
-                    <Badge variant={getStatusBadgeVariant(item.status)} className="text-[10px] shrink-0">
-                      {item.status}
-                    </Badge>
-                  </div>
-                ))}
+            </SidebarFooter>
+          </Sidebar>
+
+          {/* Centre Column */}
+          <SidebarInset className="flex flex-col h-dvh bg-zinc-950">
+            {/* Slim Top Workspace Header */}
+            <header className="h-12 shrink-0 flex items-center justify-between gap-3 border-b border-zinc-800/80 px-4">
+              <div className="flex items-center gap-3">
+                <SidebarTrigger
+                  aria-label="Toggle sidebar"
+                  className="focus-visible:ring-2 focus-visible:ring-ring"
+                />
+                <span className="text-xs font-medium text-zinc-400">
+                  Active DB:{" "}
+                  <span className="font-mono text-zinc-200">sample.db</span>
+                </span>
               </div>
-            )}
-          </CardContent>
-        </Card>
 
-        {/* Results Workspace */}
-        <Tabs defaultValue="all" className="space-y-4">
-          <TabsList className="bg-slate-900 border border-slate-800">
-            <TabsTrigger value="all">Overview</TabsTrigger>
-            <TabsTrigger value="chart" className="gap-1.5">
-              <BarChart3 className="h-3.5 w-3.5" />
-              Chart
-            </TabsTrigger>
-            <TabsTrigger value="table" className="gap-1.5">
-              <Table2 className="h-3.5 w-3.5" />
-              Data Table
-            </TabsTrigger>
-            <TabsTrigger value="sql" className="gap-1.5">
-              <Code2 className="h-3.5 w-3.5" />
-              SQL Code
-            </TabsTrigger>
-          </TabsList>
+              <Badge
+                variant="outline"
+                className="rounded-full border-zinc-800 bg-zinc-900/80 px-2.5 py-0.5 font-mono text-[11px] text-zinc-300"
+              >
+                qwen2.5-coder:3b
+              </Badge>
+            </header>
 
-          {/* Overview Tab: Summary, Chart, Data Table, SQL Code */}
-          <TabsContent value="all" className="space-y-6">
-            {/* Summary Container */}
-            <Card className="bg-slate-900/70 border-slate-800">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-sm font-medium text-slate-200 flex items-center gap-2">
-                  <Terminal className="h-4 w-4 text-cyan-400" />
-                  Summary
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {summary ? (
-                  <div className="text-sm text-slate-200 whitespace-pre-wrap leading-relaxed">
-                    {summary}
+            {/* Main Scrollable Area with Top Radial Spotlight */}
+            <main className="flex-1 overflow-y-auto px-4 py-6 bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-cyan-500/10 via-zinc-950 to-zinc-950">
+              {!hasStarted ? (
+                <div className="mx-auto flex h-full max-w-3xl flex-col justify-center gap-8 py-8">
+                  <div className="space-y-4 text-center sm:text-left">
+                    <div className="inline-flex items-center rounded-full border border-zinc-800 bg-zinc-900/80 px-3 py-1 text-xs font-mono text-zinc-300">
+                      SQLite • sample.db • Local Ollama
+                    </div>
+                    <h1 className="text-3xl sm:text-4xl font-semibold tracking-tight text-zinc-100">
+                      Ask <span className="text-cyan-400">sample.db</span>{" "}
+                      anything
+                    </h1>
+                    <p className="text-sm sm:text-base text-zinc-400 max-w-xl">
+                      Query customers, products, and orders in plain English
+                      with live SQL generation, interactive tables, and charts.
+                    </p>
                   </div>
-                ) : (
-                  <p className="text-xs text-slate-500">
-                    The natural-language summary from the agent will appear here.
-                  </p>
-                )}
-              </CardContent>
-            </Card>
 
-            {/* Chart & SQL Grid */}
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Chart Container */}
-              <Card className="bg-slate-900/70 border-slate-800">
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium text-slate-200 flex items-center gap-2">
-                    <BarChart3 className="h-4 w-4 text-cyan-400" />
-                    {chartSpec?.title || "Chart"}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  {chartSpec ? (
-                    <PlotlyChart spec={chartSpec} />
-                  ) : (
-                    <div className="h-[240px] flex items-center justify-center rounded-lg border border-dashed border-slate-800 text-xs text-slate-500">
-                      Plotly visualization will render here when generated.
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
+                  {/* 2x2 Starter Cards Grid */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {STARTER_CARDS.map((card) => {
+                      const CardIcon = card.icon;
+                      return (
+                        <button
+                          key={card.title}
+                          type="button"
+                          disabled={isStreaming}
+                          onClick={() => submitQuery(card.query)}
+                          className="group flex items-start gap-3.5 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-left transition-colors hover:border-cyan-500/50 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                        >
+                          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-cyan-400 group-hover:border-cyan-500/40">
+                            <CardIcon className="h-4 w-4" />
+                          </div>
+                          <div className="space-y-1">
+                            <div className="text-sm font-semibold text-zinc-100">
+                              {card.title}
+                            </div>
+                            <p className="text-xs text-zinc-400 leading-relaxed">
+                              {card.query}
+                            </p>
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              ) : (
+                <div className="mx-auto max-w-4xl space-y-5">
+                  {/* Current Question */}
+                  <section aria-label="Current question" className="space-y-1">
+                    <p className="text-[11px] font-mono uppercase tracking-wider text-zinc-500">
+                      Question
+                    </p>
+                    <h1 className="text-xl font-semibold tracking-tight text-zinc-100">
+                      {activeQuestion}
+                    </h1>
+                  </section>
 
-              {/* SQL Code Container */}
-              <Card className="bg-slate-900/70 border-slate-800">
-                <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-                  <CardTitle className="text-sm font-medium text-slate-200 flex items-center gap-2">
-                    <Code2 className="h-4 w-4 text-cyan-400" />
-                    SQL Code
-                  </CardTitle>
-                  {sql && (
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      onClick={handleCopySql}
-                      className="h-7 text-xs text-slate-400 hover:text-slate-100"
+                  {/* Query Status via AgentActivity */}
+                  {(activityItems.length > 0 || isStreaming) && (
+                    <section
+                      aria-label="Query status"
+                      className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4"
                     >
-                      {copiedSql ? (
-                        <>
-                          <Check className="h-3.5 w-3.5 mr-1 text-emerald-400" />
-                          Copied
-                        </>
-                      ) : (
-                        <>
-                          <Copy className="h-3.5 w-3.5 mr-1" />
-                          Copy
-                        </>
-                      )}
-                    </Button>
+                      <AgentActivity
+                        items={activityItems}
+                        status={isStreaming ? "working" : "complete"}
+                        collapseOnComplete={true}
+                        activeLabel={currentStatus?.message || "Running query..."}
+                        summary={
+                          error
+                            ? `Failed: ${error}`
+                            : `${activityItems.length} ${activityItems.length === 1 ? "step" : "steps"} completed`
+                        }
+                      />
+                    </section>
                   )}
-                </CardHeader>
-                <CardContent>
-                  {sql ? (
-                    <pre className="rounded-lg bg-slate-950 border border-slate-800 p-4 text-xs font-mono text-cyan-300 overflow-x-auto leading-relaxed">
-                      <code>{sql}</code>
-                    </pre>
-                  ) : (
-                    <div className="h-[240px] flex items-center justify-center rounded-lg border border-dashed border-slate-800 text-xs text-slate-500">
-                      Generated SQL query will appear here.
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
 
-            {/* Data Table Container */}
-            <Card className="bg-slate-900/70 border-slate-800">
-              <CardHeader className="pb-2 flex flex-row items-center justify-between space-y-0">
-                <div>
-                  <CardTitle className="text-sm font-medium text-slate-200 flex items-center gap-2">
-                    <Table2 className="h-4 w-4 text-cyan-400" />
-                    {tableData?.title || "Data Table"}
-                  </CardTitle>
-                  {tableData?.description && (
-                    <CardDescription className="text-xs text-slate-400 mt-1">
-                      {tableData.description}
-                    </CardDescription>
+                  {/* Error Banner with Retry */}
+                  <AnimatePresence>
+                    {error && (
+                      <motion.div
+                        initial={{ opacity: 0, y: -4 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        exit={{ opacity: 0, y: -4 }}
+                        role="alert"
+                        className="rounded-xl border border-red-500/40 bg-red-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="space-y-1">
+                          <p className="text-sm font-medium text-red-400">
+                            Query failed
+                          </p>
+                          <p className="text-xs text-zinc-200">{error}</p>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleRetry}
+                          disabled={isStreaming}
+                          className="shrink-0 border-red-500/40 hover:bg-red-500/20"
+                        >
+                          Retry
+                        </Button>
+                      </motion.div>
+                    )}
+                  </AnimatePresence>
+
+                  {/* Summary */}
+                  {(summary || isStreaming) && (
+                    <section
+                      aria-label="Summary"
+                      className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-5 space-y-2"
+                    >
+                      <h2 className="text-xs font-medium uppercase tracking-wider text-zinc-400">
+                        Summary
+                      </h2>
+                      {summary ? (
+                        <p className="text-sm leading-relaxed text-zinc-100 whitespace-pre-wrap">
+                          {summary}
+                        </p>
+                      ) : (
+                        <div className="space-y-2 pt-1">
+                          <Skeleton className="h-4 w-full" />
+                          <Skeleton className="h-4 w-5/6" />
+                        </div>
+                      )}
+                    </section>
+                  )}
+
+                  {/* Results Tabs: Chart, Table, SQL */}
+                  {(isStreaming || chartSpec || tableData || sql) && (
+                    <section
+                      aria-label="Results"
+                      className="rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 sm:p-5 space-y-4"
+                    >
+                      <Tabs
+                        value={activeTab}
+                        onValueChange={(val) =>
+                          setActiveTab(val as "chart" | "table" | "sql")
+                        }
+                      >
+                        <TabsList className="bg-zinc-950 border border-zinc-800">
+                          <TabsTrigger value="chart">Chart</TabsTrigger>
+                          <TabsTrigger value="table">
+                            Table
+                            {tableData ? (
+                              <span className="ml-1.5 font-mono text-[11px] text-zinc-400">
+                                {tableData.rowCount}
+                              </span>
+                            ) : null}
+                          </TabsTrigger>
+                          <TabsTrigger value="sql">SQL</TabsTrigger>
+                        </TabsList>
+
+                        <TabsContent value="chart" className="mt-4">
+                          {chartSpec ? (
+                            <PlotlyChart spec={chartSpec} />
+                          ) : isStreaming ? (
+                            <Skeleton className="h-[360px] w-full" />
+                          ) : (
+                            <p className="py-10 text-center text-xs text-zinc-500">
+                              No chart was generated for this query.
+                            </p>
+                          )}
+                        </TabsContent>
+
+                        <TabsContent value="table" className="mt-4">
+                          {tableData ? (
+                            <QueryResultTable
+                              columns={tableData.columns}
+                              rows={tableData.rows}
+                              rowCount={tableData.rowCount}
+                            />
+                          ) : isStreaming ? (
+                            <div className="space-y-2">
+                              <Skeleton className="h-8 w-full" />
+                              <Skeleton className="h-8 w-full" />
+                              <Skeleton className="h-8 w-full" />
+                            </div>
+                          ) : (
+                            <div className="py-10 text-center text-xs text-zinc-500">
+                              No rows returned
+                            </div>
+                          )}
+                        </TabsContent>
+
+                        <TabsContent value="sql" className="mt-4">
+                          {sql ? (
+                            <CodeBlock
+                              code={sql}
+                              language="sql"
+                              filename="query.sql"
+                            />
+                          ) : isStreaming ? (
+                            <div className="space-y-2">
+                              <Skeleton className="h-4 w-3/4" />
+                              <Skeleton className="h-4 w-1/2" />
+                            </div>
+                          ) : (
+                            <div className="py-10 text-center text-xs text-zinc-500">
+                              No SQL query was generated.
+                            </div>
+                          )}
+                        </TabsContent>
+                      </Tabs>
+                    </section>
                   )}
                 </div>
-                {tableData && (
-                  <Badge variant="outline" className="border-slate-700 text-slate-300">
-                    {tableData.rowCount} rows
-                  </Badge>
-                )}
-              </CardHeader>
-              <CardContent>
-                {tableData && tableData.rows.length > 0 ? (
-                  <div className="rounded-lg border border-slate-800 overflow-x-auto max-h-[420px]">
-                    <Table>
-                      <TableHeader className="bg-slate-950/90 sticky top-0">
-                        <TableRow className="border-slate-800 hover:bg-transparent">
-                          {tableData.columns.map((col) => (
-                            <TableHead key={col} className="text-slate-300 font-mono text-xs whitespace-nowrap">
-                              {col}
-                            </TableHead>
-                          ))}
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {tableData.rows.map((row, idx) => (
-                          <TableRow key={idx} className="border-slate-800/70 hover:bg-slate-800/40">
-                            {tableData.columns.map((col) => (
-                              <TableCell key={col} className="text-xs text-slate-200 whitespace-nowrap">
-                                {row[col] === null || row[col] === undefined ? "—" : String(row[col])}
-                              </TableCell>
-                            ))}
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                ) : (
-                  <div className="h-32 flex items-center justify-center rounded-lg border border-dashed border-slate-800 text-xs text-slate-500">
-                    Query result rows will appear here.
-                  </div>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
+              )}
+            </main>
 
-          {/* Focused Chart Tab */}
-          <TabsContent value="chart">
-            <Card className="bg-slate-900/70 border-slate-800">
-              <CardHeader>
-                <CardTitle className="text-sm font-medium text-slate-200">
-                  {chartSpec?.title || "Plotly Visualization"}
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                {chartSpec ? (
-                  <PlotlyChart spec={chartSpec} />
-                ) : (
-                  <p className="text-xs text-slate-500 py-8 text-center">No chart generated yet.</p>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
+            {/* Fixed Bottom Unified Prompt Composer */}
+            <footer className="shrink-0 bg-zinc-950 px-4 pb-4 pt-2">
+              <div className="mx-auto max-w-4xl">
+                <PromptInput
+                  value={prompt}
+                  onValueChange={setPrompt}
+                  isLoading={isStreaming}
+                  onSubmit={handlePromptSubmit}
+                  className="rounded-2xl border border-zinc-800 bg-zinc-900/90 p-3 shadow-xl transition-colors focus-within:border-cyan-500/60"
+                >
+                  <PromptInputTextarea
+                    placeholder="Ask a question about customers, products, or orders..."
+                    aria-label="Ask a question about sample.db"
+                    className="min-h-[44px] bg-transparent border-0 shadow-none text-sm text-zinc-100 placeholder:text-zinc-500 focus-visible:ring-0"
+                  />
+                  <PromptInputActions className="flex items-center justify-between pt-2">
+                    <span className="text-[11px] text-zinc-500 select-none">
+                      Enter to run • Shift+Enter for new line
+                    </span>
 
-          {/* Focused Table Tab */}
-          <TabsContent value="table">
-            <Card className="bg-slate-900/70 border-slate-800">
-              <CardHeader className="flex flex-row items-center justify-between">
-                <CardTitle className="text-sm font-medium text-slate-200">
-                  {tableData?.title || "Data Table"}
-                </CardTitle>
-                {tableData && (
-                  <Badge variant="outline" className="border-slate-700 text-slate-300">
-                    {tableData.rowCount} rows
-                  </Badge>
-                )}
-              </CardHeader>
-              <CardContent>
-                {tableData && tableData.rows.length > 0 ? (
-                  <div className="rounded-lg border border-slate-800 overflow-x-auto max-h-[520px]">
-                    <Table>
-                      <TableHeader className="bg-slate-950/90 sticky top-0">
-                        <TableRow className="border-slate-800 hover:bg-transparent">
-                          {tableData.columns.map((col) => (
-                            <TableHead key={col} className="text-slate-300 font-mono text-xs whitespace-nowrap">
-                              {col}
-                            </TableHead>
-                          ))}
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {tableData.rows.map((row, idx) => (
-                          <TableRow key={idx} className="border-slate-800/70 hover:bg-slate-800/40">
-                            {tableData.columns.map((col) => (
-                              <TableCell key={col} className="text-xs text-slate-200 whitespace-nowrap">
-                                {row[col] === null || row[col] === undefined ? "—" : String(row[col])}
-                              </TableCell>
-                            ))}
-                          </TableRow>
-                        ))}
-                      </TableBody>
-                    </Table>
-                  </div>
-                ) : (
-                  <p className="text-xs text-slate-500 py-8 text-center">No table data yet.</p>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
-
-          {/* Focused SQL Tab */}
-          <TabsContent value="sql">
-            <Card className="bg-slate-900/70 border-slate-800">
-              <CardHeader className="flex flex-row items-center justify-between">
-                <CardTitle className="text-sm font-medium text-slate-200">Generated SQL</CardTitle>
-                {sql && (
-                  <Button type="button" variant="ghost" size="sm" onClick={handleCopySql}>
-                    {copiedSql ? "Copied" : "Copy"}
-                  </Button>
-                )}
-              </CardHeader>
-              <CardContent>
-                {sql ? (
-                  <pre className="rounded-lg bg-slate-950 border border-slate-800 p-4 text-xs font-mono text-cyan-300 overflow-x-auto leading-relaxed">
-                    <code>{sql}</code>
-                  </pre>
-                ) : (
-                  <p className="text-xs text-slate-500 py-8 text-center">No SQL generated yet.</p>
-                )}
-              </CardContent>
-            </Card>
-          </TabsContent>
-        </Tabs>
-      </main>
-    </div>
+                    <div className="flex items-center gap-2">
+                      {isStreaming && (
+                        <PromptInputAction tooltip="Stop query">
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="sm"
+                            onClick={stopStream}
+                            aria-label="Stop query"
+                            className="h-8 rounded-xl px-3 text-xs"
+                          >
+                            <Square className="h-3.5 w-3.5 mr-1.5" />
+                            Stop
+                          </Button>
+                        </PromptInputAction>
+                      )}
+                      <PromptInputAction tooltip="Run query (Enter)">
+                        <Button
+                          type="button"
+                          size="icon"
+                          disabled={!prompt.trim() || isStreaming}
+                          onClick={handlePromptSubmit}
+                          aria-label="Run query"
+                          className="h-8 w-8 rounded-xl bg-cyan-500 text-zinc-950 hover:bg-cyan-400 disabled:opacity-40"
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </Button>
+                      </PromptInputAction>
+                    </div>
+                  </PromptInputActions>
+                </PromptInput>
+              </div>
+            </footer>
+          </SidebarInset>
+        </div>
+      </SidebarProvider>
+    </MotionConfig>
   );
 }
