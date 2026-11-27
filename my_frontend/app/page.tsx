@@ -407,7 +407,7 @@ export default function Home() {
                           type="button"
                           disabled={isStreaming}
                           onClick={() => submitQuery(card.query)}
-                          className="group flex items-start gap-3.5 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-left transition-colors hover:border-cyan-500/50 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                          className="group cursor-pointer flex items-start gap-3.5 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4 text-left transition-colors hover:border-cyan-500/50 hover:bg-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
                         >
                           <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-zinc-800 bg-zinc-950 text-cyan-400 group-hover:border-cyan-500/40">
                             <CardIcon className="h-4 w-4" />

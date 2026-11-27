@@ -46,12 +46,34 @@ def _parse_text_tool_calls(text: str) -> Optional[List[ToolCall]]:
     if not (stripped.startswith("{") or stripped.startswith("[")):
         return None
 
-    try:
-        parsed = json.loads(stripped)
-    except json.JSONDecodeError:
-        return None
+    # Fix occasional unquoted tool names emitted by small local models (e.g., "name": run_sql)
+    stripped = re.sub(
+        r'("name"\s*:\s*)([A-Za-z_][A-Za-z0-9_]*)(\s*[,}])',
+        r'\1"\2"\3',
+        stripped,
+    )
 
-    items = parsed if isinstance(parsed, list) else [parsed]
+    decoder = json.JSONDecoder()
+    items: List[Any] = []
+    idx = 0
+    length = len(stripped)
+    while idx < length:
+        while idx < length and stripped[idx].isspace():
+            idx += 1
+        if idx >= length:
+            break
+        try:
+            obj, next_idx = decoder.raw_decode(stripped, idx)
+        except json.JSONDecodeError:
+            break
+        if isinstance(obj, list):
+            items.extend(obj)
+        else:
+            items.append(obj)
+        idx = next_idx
+
+    if not items:
+        return None
     tool_calls: List[ToolCall] = []
     for item in items:
         if not isinstance(item, dict) or "name" not in item:
@@ -161,7 +183,7 @@ app = FastAPI(
 )
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
